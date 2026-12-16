@@ -2,7 +2,7 @@ import LocalAuthentication
 import SwiftUI
 
 // Use the property wrapper directly on command line toolchains without SwiftUIMacros.
-private typealias ViewState<Value> = SwiftUI.State<Value>
+typealias ViewState<Value> = SwiftUI.State<Value>
 
 @main
 struct CodesApp: App {
@@ -11,8 +11,11 @@ struct CodesApp: App {
     if args.dropFirst().first == "--restore" {
       guard args.count == 3 else { exit(2) }
       do {
-        let count = try Vault.restore(from: URL(fileURLWithPath: args[2]))
-        print("Verified \(count) authenticator(s) in Keychain.")
+        let accounts = try Backup.accounts {
+          try Backup.member($0, in: URL(fileURLWithPath: args[2]))
+        }
+        let stored = try Vault.restore(accounts)
+        print("Verified \(stored.count) authenticator(s) in Keychain.")
         exit(0)
       } catch {
         print((error as? RestoreError ?? .invalid).rawValue)
@@ -32,13 +35,18 @@ struct CodesApp: App {
 }
 
 struct GuardWindow: View {
-  @ViewState private var accounts: [Account] = []
+  enum Screen {
+    case locked, importing
+    case codes([Account])
+  }
+  @ViewState private var screen = Screen.locked
   @ViewState private var errorMessage: String?
   @ViewState private var prompt: LAContext?
 
   var body: some View {
     VStack(spacing: 16) {
-      if accounts.isEmpty {
+      switch screen {
+      case .locked:
         Image(systemName: "lock.shield.fill")
           .font(.system(size: 42))
           .foregroundStyle(.blue)
@@ -47,14 +55,22 @@ struct GuardWindow: View {
           .multilineTextAlignment(.center)
           .foregroundStyle(.secondary)
           .frame(maxWidth: 330)
-        Button("Unlock", action: unlock)
-          .disabled(prompt != nil)
-          .controlSize(.large)
-          .keyboardShortcut(.defaultAction)
-      } else {
+        HStack(spacing: 12) {
+          Button("Import backup…") {
+            errorMessage = nil
+            screen = .importing
+          }
+          Button("Unlock") { unlock() }
+            .keyboardShortcut(.defaultAction)
+        }
+        .controlSize(.large)
+      case .importing:
+        ImportView(errorMessage: $errorMessage, cancel: lock) { unlock(importing: $0) }
+      case .codes(let accounts):
         CodeView(accounts: accounts, lock: lock)
       }
     }
+    .disabled(prompt != nil)
     .onDisappear(perform: lock)
     .onReceive(
       NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)
@@ -68,26 +84,37 @@ struct GuardWindow: View {
   private func lock() {
     prompt?.invalidate()
     prompt = nil
-    accounts = []
+    screen = .locked
     errorMessage = nil
   }
 
-  private func unlock() {
+  private func unlock(importing pending: [Account]? = nil) {
     let context = LAContext()
     prompt = context
     Task { @MainActor in
+      let reason =
+        pending == nil
+        ? "Show your Steam Guard codes" : "Save your Steam Guard accounts in Keychain"
       let authorised = try? await context.evaluatePolicy(
-        .deviceOwnerAuthentication, localizedReason: "Show your Steam Guard codes")
+        .deviceOwnerAuthentication, localizedReason: reason)
       guard context === prompt else { return }
-      prompt = nil
+      defer { if context === prompt { prompt = nil } }
       guard authorised == true else {
         errorMessage = "Still locked. Use Touch ID or your Mac password to try again."
         return
       }
       do {
-        accounts = try Vault.load()
+        let accounts = try pending.map(Vault.restore) ?? Vault.load()
+        guard context === prompt else { return }
+        screen = .codes(accounts)
       } catch {
-        errorMessage = (error as? RestoreError ?? .keychain).rawValue
+        guard context === prompt else { return }
+        if case RestoreError.missing = error, pending == nil {
+          errorMessage = nil
+          screen = .importing
+        } else {
+          errorMessage = (error as? RestoreError ?? .keychain).rawValue
+        }
       }
     }
   }

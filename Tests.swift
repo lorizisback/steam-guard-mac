@@ -2,7 +2,7 @@ import Foundation
 
 @main
 enum Tests {
-  static func main() throws {
+  static func main() async throws {
     // Independent Python hmac.digest fixtures using the public RFC 4226 test key.
     let test = Account(name: "first", key: Data("12345678901234567890".utf8))
     for (time, expected) in [
@@ -27,6 +27,11 @@ enum Tests {
     let files = ["manifest.json": manifest, "1.maFile": first, "2.maFile": second]
     let accounts = try Backup.accounts { Data(files[$0]!.utf8) }
     precondition(accounts == [test, other])
+    let verified = try Vault.verified(accounts, matching: [other, test])
+    precondition(verified == accounts)
+    let changed = Account(name: other.name, key: test.key)
+    let conflict = try? Vault.verified(accounts, matching: [test, changed])
+    precondition(conflict == nil)
     let stored = try JSONEncoder().encode(accounts)
     precondition(!String(decoding: stored, as: UTF8.self).contains("discard"))
 
@@ -51,17 +56,63 @@ enum Tests {
     for (name, text) in files {
       try Data(text.utf8).write(to: folder.appendingPathComponent(name))
     }
-    let archive = temp.appendingPathComponent("Test SDA.7z")
-    let tar = Process()
-    tar.executableURL = URL(fileURLWithPath: "/usr/bin/bsdtar")
-    tar.arguments = ["--format", "7zip", "-cf", archive.path, "-C", temp.path, "maFiles"]
-    try tar.run()
-    tar.waitUntilExit()
-    precondition(tar.terminationStatus == 0)
-    let imported = try Backup.accounts { try Backup.member($0, in: archive) }
-    precondition(imported == accounts)
-    let missing = try? Backup.member("missing", in: archive)
-    precondition(missing == nil)
-    print("Passed code, rollover, validation, privacy and archive checks.")
+    let firstURL = folder.appendingPathComponent("1.maFile")
+    let secondURL = folder.appendingPathComponent("2.maFile")
+    let single = try await Backup.readSelection([firstURL])
+    let pair = try await Backup.readSelection([firstURL, secondURL])
+    let directory = try await Backup.readSelection([folder])
+    precondition(single == [test] && pair == accounts && directory == accounts)
+
+    for format in ["7zip", "zip"] {
+      let archive = temp.appendingPathComponent(format == "zip" ? "Test SDA.zip" : "Test SDA.7z")
+      let tar = Process()
+      tar.executableURL = URL(fileURLWithPath: "/usr/bin/bsdtar")
+      tar.arguments = ["--format", format, "-cf", archive.path, "-C", temp.path, "maFiles"]
+      try tar.run()
+      tar.waitUntilExit()
+      precondition(tar.terminationStatus == 0)
+      let imported = try await Backup.readSelection([archive])
+      precondition(imported == accounts)
+      let missing = try? Backup.member("missing", in: archive)
+      precondition(missing == nil)
+      let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try Backup.member("manifest.json", in: archive)
+      }
+      do {
+        _ = try await cancelled.value
+        preconditionFailure("Read a cancelled archive")
+      } catch is CancellationError {}
+    }
+
+    let link = temp.appendingPathComponent("link.maFile")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstURL)
+    let large = temp.appendingPathComponent("large.maFile")
+    try Data((first + String(repeating: " ", count: 262_144)).utf8).write(to: large)
+    let duplicateID = temp.appendingPathComponent("duplicate.maFile")
+    try Data(record(other, id: 1).utf8).write(to: duplicateID)
+    let invalidFile = temp.appendingPathComponent("invalid.maFile")
+    try Data("broken".utf8).write(to: invalidFile)
+    for selection in [
+      [], [folder, firstURL], [firstURL, invalidFile], [firstURL, duplicateID],
+      [firstURL, firstURL],
+      [large], [link], [temp], [folder.appendingPathComponent("manifest.json")],
+    ] {
+      let invalid = try? await Backup.readSelection(selection)
+      precondition(invalid == nil)
+    }
+    let many = try (1...33).map { id in
+      let url = temp.appendingPathComponent("account-\(id).maFile")
+      let account = Account(name: "sample_\(id)", key: Data(repeating: UInt8(id), count: 20))
+      try Data(record(account, id: id).utf8).write(to: url)
+      return url
+    }
+    let full = try await Backup.readSelection(Array(many.prefix(32)))
+    precondition(full.count == 32)
+    do {
+      _ = try await Backup.readSelection(many)
+      preconditionFailure("Accepted more than 32 accounts")
+    } catch RestoreError.selection {}
+    print("Passed code, rollover, validation, privacy and import checks.")
   }
 }

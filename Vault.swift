@@ -23,8 +23,8 @@ enum Vault {
   }
 
   // Store the entire set atomically and verify the read-back even on a repeat import.
-  static func restore(from archive: URL) throws -> Int {
-    let accounts = try Backup.accounts { try Backup.member($0, in: archive) }
+  static func restore(_ accounts: [Account]) throws -> [Account] {
+    try Account.validate(accounts)
     var entry = item
     entry[kSecAttrLabel as String] = "Steam Guard Codes"
     entry[kSecValueData as String] = try JSONEncoder().encode(accounts)
@@ -32,7 +32,12 @@ enum Vault {
     guard status == errSecSuccess || status == errSecDuplicateItem else {
       throw RestoreError.keychain
     }
-    guard try load() == accounts else { throw RestoreError.existing }
-    return accounts.count
+    return try verified(load(), matching: accounts)
+  }
+
+  // The file picker can return the same accounts in a different order.
+  static func verified(_ stored: [Account], matching selected: [Account]) throws -> [Account] {
+    guard Set(stored) == Set(selected) else { throw RestoreError.existing }
+    return stored
   }
 }

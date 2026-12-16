@@ -1,7 +1,7 @@
 APP = .build/Steam Guard Codes.app
 BIN = $(APP)/Contents/MacOS/SteamGuardCodes
-CORE = Account.swift Backup.swift
-SOURCES = $(CORE) Vault.swift CodesApp.swift
+CORE = Account.swift Backup.swift Vault.swift
+SOURCES = $(CORE) CodesApp.swift ImportView.swift
 SWIFTC = xcrun swiftc -swift-version 6 -warnings-as-errors -target $(shell uname -m)-apple-macos14.0 -module-cache-path .build/modules
 
 .PHONY: build check

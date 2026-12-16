@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-struct Account: Codable, Equatable {
+struct Account: Codable, Hashable {
   let name: String
   let key: Data
 
@@ -39,5 +39,8 @@ enum RestoreError: String, Error {
   case archive = "Cannot read the SDA archive. Check its path and permissions."
   case existing = "Different accounts are already stored. Nothing was replaced."
   case keychain = "Cannot access Steam Guard Codes in your login keychain. Unlock it and retry."
-  case missing = "No accounts saved. Follow the restore steps in the README first."
+  case selection = "Choose one ZIP, 7z or maFiles folder, or up to 32 .maFile files together."
+  case unreadable =
+    "Check that the selected files are readable and the folder contains manifest.json."
+  case missing = "No accounts saved. Choose Import backup to get started."
 }

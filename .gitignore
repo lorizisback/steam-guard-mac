@@ -2,5 +2,8 @@
 graphify-out/
 .DS_Store
 *.7z
-*.maFile
+*.zip
+*.dmg
+maFiles/
+*.[mM][aA][fF][iI][lL][eE]
 manifest.json
