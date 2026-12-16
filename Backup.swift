@@ -2,7 +2,6 @@ import Foundation
 
 enum Backup {
   private static let byteLimit = 262_144
-  private static let accountLimit = 32
 
   private struct Manifest: Decodable {
     struct Entry: Decodable {
@@ -38,7 +37,7 @@ enum Backup {
 
   // The picker can grant temporary access to URLs outside the app's container.
   static func readSelection(_ urls: [URL]) async throws -> [Account] {
-    guard let first = urls.first, urls.count <= accountLimit else { throw RestoreError.selection }
+    guard let first = urls.first, urls.count <= Account.limit else { throw RestoreError.selection }
     let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
     defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
 
@@ -84,7 +83,7 @@ enum Backup {
     let decoder = JSONDecoder()
     let manifest = try decoder.decode(Manifest.self, from: read("manifest.json"))
     guard !manifest.encrypted else { throw RestoreError.encrypted }
-    guard (1...accountLimit).contains(manifest.entries.count) else { throw RestoreError.invalid }
+    guard (1...Account.limit).contains(manifest.entries.count) else { throw RestoreError.invalid }
 
     let accounts = try manifest.entries.map { entry in
       try Task.checkCancellation()

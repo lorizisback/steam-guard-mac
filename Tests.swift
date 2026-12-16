@@ -27,11 +27,7 @@ enum Tests {
     let files = ["manifest.json": manifest, "1.maFile": first, "2.maFile": second]
     let accounts = try Backup.accounts { Data(files[$0]!.utf8) }
     precondition(accounts == [test, other])
-    let verified = try Vault.verified(accounts, matching: [other, test])
-    precondition(verified == accounts)
-    let changed = Account(name: other.name, key: test.key)
-    let conflict = try? Vault.verified(accounts, matching: [test, changed])
-    precondition(conflict == nil)
+    try checkAccountChanges(test, other)
     let stored = try JSONEncoder().encode(accounts)
     precondition(!String(decoding: stored, as: UTF8.self).contains("discard"))
 
@@ -109,10 +105,55 @@ enum Tests {
     }
     let full = try await Backup.readSelection(Array(many.prefix(32)))
     precondition(full.count == 32)
+    let atCapacity = try Vault.Change.add([full[0]]).applying(to: full)
+    precondition(atCapacity == full)
+    do {
+      _ = try Vault.Change.add([test]).applying(to: full)
+      preconditionFailure("Exceeded the limit across imports")
+    } catch RestoreError.limit {}
     do {
       _ = try await Backup.readSelection(many)
       preconditionFailure("Accepted more than 32 accounts")
     } catch RestoreError.selection {}
-    print("Passed code, rollover, validation, privacy and import checks.")
+    print("Passed code, rollover, validation, privacy, import and account management checks.")
+  }
+
+  @MainActor static func checkAccountChanges(_ first: Account, _ second: Account) throws {
+    let third = Account(name: "third", key: Data(repeating: 9, count: 20))
+    let restoredFirst = try Vault.initialRestore([first], over: [])
+    let reordered = try Vault.initialRestore([second, first], over: [first, second])
+    precondition(restoredFirst == [first] && reordered == [first, second])
+    do {
+      _ = try Vault.initialRestore([first, second], over: [first])
+      preconditionFailure("Unauthenticated restore appended an account")
+    } catch RestoreError.existing {}
+    let initial = try Vault.Change.add([first]).applying(to: [])
+    let alias = Account(name: first.name.uppercased(), key: first.key)
+    let merged = try Vault.Change.add([second, alias, third]).applying(to: initial)
+    precondition(merged == [first, second, third])
+    let replay = try Vault.Change.add([third, first]).applying(to: merged)
+    precondition(replay == merged)
+
+    let conflict = Account(name: alias.name, key: third.key)
+    do {
+      _ = try Vault.Change.add([second, conflict]).applying(to: initial)
+      preconditionFailure("Accepted a new key for a saved account")
+    } catch RestoreError.conflict {}
+
+    let remaining = try Vault.Change.remove(second).applying(to: merged)
+    precondition(remaining == [first, third])
+    let last = try Vault.Change.remove(first).applying(to: remaining)
+    precondition(last == [third])
+    let empty = try Vault.Change.remove(third).applying(to: last)
+    precondition(empty.isEmpty)
+    let restored = try Vault.Change.add([second]).applying(to: empty)
+    precondition(restored == [second])
+    let stale = Account(name: second.name, key: first.key)
+    for removed in [stale, third] {
+      do {
+        _ = try Vault.Change.remove(removed).applying(to: restored)
+        preconditionFailure("Removed a stale or missing account")
+      } catch RestoreError.changed {}
+    }
   }
 }

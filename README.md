@@ -22,9 +22,9 @@ mkdir -p "$HOME/Applications"
 cp -R ".build/Steam Guard Codes.app" "$HOME/Applications/"
 ```
 
-## Import an SDA backup
+## Import or add accounts
 
-1. Open Steam Guard Codes and click **Import backup…** on the lock screen.
+1. Choose **Import backup…** on the lock screen or **Manage → Add accounts…** while unlocked.
 2. Click **Choose backup…** and select one of the following from your own unencrypted backup.
    - A ZIP or 7z archive with `maFiles/manifest.json` at its root
    - The `maFiles` folder containing `manifest.json` and the numbered account files
@@ -32,9 +32,26 @@ cp -R ".build/Steam Guard Codes.app" "$HOME/Applications/"
 3. Check the account count. Click **Import and unlock** and confirm with Touch ID
    or your Mac password. The app opens your codes after verifying the saved accounts.
 
-Choose all your accounts in one import. The app supports up to 32 enrolled accounts
-with numeric `Session.SteamID` values and 20-byte keys. It refuses to replace a
-different set of accounts. If you already imported a backup, choose **Unlock** instead.
+You can import more backups later. New accounts appear after the saved ones.
+The app skips matching accounts, even if the name has different capitalisation.
+If a saved name has a different sign-in key, the whole import stops without saving
+any changes. Select only the new files to continue.
+
+You can save up to 32 accounts in total. The importer requires enrolled accounts
+with numeric `Session.SteamID` values and 20-byte keys.
+
+## Remove an account from this Mac
+
+Keep a working backup or another way to sign in before removing an account.
+
+1. Unlock the app and select the account you want to remove.
+2. Choose **Manage → Remove account…** and check the name in the confirmation.
+3. Click **Remove** and confirm with Touch ID or your Mac password.
+
+This removes only the selected sign-in key and name from this Mac's Keychain.
+Steam Guard stays active on Steam. Your backup files and other accounts stay intact.
+If another copy of the app is open, lock it to clear its in-memory codes.
+Removing the last account returns you to the lock screen. You can reimport it later.
 
 ## Use
 
@@ -54,7 +71,7 @@ After an update, macOS may ask for Keychain access again. Only approve a build y
 Unlock gates the window, not all access to the login keychain. Lock also hides the
 accounts on sleep or session switch. It does not revoke codes or erase the clipboard.
 The original archive still contains sensitive data. Keep it private in encrypted storage.
-No passwords, login sessions, trades, confirmations or account management are supported.
+The app does not handle passwords, login sessions, trades or confirmations.
 
 Compatibility references: [SDA](https://github.com/Jessecar96/SteamDesktopAuthenticator)
 and [SteamAuth’s code generator](https://github.com/geel9/SteamAuth/blob/master/SteamAuth/SteamGuardAccount.cs).

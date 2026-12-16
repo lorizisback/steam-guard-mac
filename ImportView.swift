@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ImportView: View {
   @Binding var errorMessage: String?
+  let lock: (() -> Void)?
   let cancel: () -> Void
   let save: ([Account]) -> Void
 
@@ -32,6 +33,12 @@ struct ImportView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       HStack(spacing: 12) {
+        if let lock {
+          Button("Lock", systemImage: "lock", action: lock)
+            .labelStyle(.iconOnly)
+            .help("Lock and cancel import")
+            .keyboardShortcut("l")
+        }
         Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
         if pending.isEmpty {
           Button("Choose backup…") { choosing = true }
@@ -77,9 +84,9 @@ struct ImportView: View {
   private var instructions: String {
     if pending.isEmpty {
       return
-        "Choose an unencrypted ZIP or 7z archive, a maFiles folder or individual .maFile files. Select all your accounts together."
+        "Choose an unencrypted ZIP or 7z archive, a maFiles folder or individual .maFile files."
     }
     return
-      "Save names and sign-in keys in this Mac’s Keychain. Include all your accounts now. You can’t add or replace them later."
+      "New accounts will be added to this Mac’s Keychain. Matching accounts are skipped. Saved keys won’t be replaced."
   }
 }

@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 
 struct Account: Codable, Hashable {
+  static let limit = 32
   let name: String
   let key: Data
 
@@ -37,7 +38,12 @@ enum RestoreError: String, Error {
   case invalid = "Check the SDA backup. It must contain valid, enrolled accounts."
   case encrypted = "This importer requires an unencrypted SDA backup."
   case archive = "Cannot read the SDA archive. Check its path and permissions."
-  case existing = "Different accounts are already stored. Nothing was replaced."
+  case existing = "Different accounts are already stored. Use the app to add accounts."
+  case conflict =
+    "A saved account has a different sign-in key. Nothing changed. Choose only new accounts."
+  case changed = "This account has changed. Unlock again to refresh your accounts."
+  case limit = "This import would exceed 32 saved accounts. Nothing changed."
+  case busy = "Another account change is in progress. Try again shortly."
   case keychain = "Cannot access Steam Guard Codes in your login keychain. Unlock it and retry."
   case selection = "Choose one ZIP, 7z or maFiles folder, or up to 32 .maFile files together."
   case unreadable =

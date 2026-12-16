@@ -14,8 +14,8 @@ struct CodesApp: App {
         let accounts = try Backup.accounts {
           try Backup.member($0, in: URL(fileURLWithPath: args[2]))
         }
-        let stored = try Vault.restore(accounts)
-        print("Verified \(stored.count) authenticator(s) in Keychain.")
+        let count = try Vault.restore(accounts)
+        print("Verified \(count) authenticator(s) in Keychain.")
         exit(0)
       } catch {
         print((error as? RestoreError ?? .invalid).rawValue)
@@ -35,18 +35,26 @@ struct CodesApp: App {
 }
 
 struct GuardWindow: View {
-  enum Screen {
-    case locked, importing
-    case codes([Account])
-  }
-  @ViewState private var screen = Screen.locked
+  @ViewState private var accounts: [Account] = []
+  @ViewState private var selection = ""
+  @ViewState private var importSession: UUID?
+  @ViewState private var summary: String?
   @ViewState private var errorMessage: String?
   @ViewState private var prompt: LAContext?
 
   var body: some View {
     VStack(spacing: 16) {
-      switch screen {
-      case .locked:
+      if let session = importSession {
+        ImportView(
+          errorMessage: $errorMessage,
+          lock: accounts.isEmpty ? nil : { lock() },
+          cancel: {
+            errorMessage = nil
+            importSession = nil
+          }
+        ) { authenticate(.add($0)) }
+        .id(session)
+      } else if accounts.isEmpty {
         Image(systemName: "lock.shield.fill")
           .font(.system(size: 42))
           .foregroundStyle(.blue)
@@ -56,18 +64,17 @@ struct GuardWindow: View {
           .foregroundStyle(.secondary)
           .frame(maxWidth: 330)
         HStack(spacing: 12) {
-          Button("Import backup…") {
-            errorMessage = nil
-            screen = .importing
-          }
-          Button("Unlock") { unlock() }
+          Button("Import backup…", action: startImport)
+          Button("Unlock") { authenticate() }
             .keyboardShortcut(.defaultAction)
         }
         .controlSize(.large)
-      case .importing:
-        ImportView(errorMessage: $errorMessage, cancel: lock) { unlock(importing: $0) }
-      case .codes(let accounts):
-        CodeView(accounts: accounts, lock: lock)
+      } else {
+        CodeView(
+          accounts: accounts, selection: $selection, summary: summary, lock: lock, add: startImport
+        ) {
+          authenticate(.remove($0))
+        }
       }
     }
     .disabled(prompt != nil)
@@ -84,36 +91,83 @@ struct GuardWindow: View {
   private func lock() {
     prompt?.invalidate()
     prompt = nil
-    screen = .locked
+    accounts = []
+    selection = ""
+    importSession = nil
+    summary = nil
     errorMessage = nil
   }
 
-  private func unlock(importing pending: [Account]? = nil) {
+  private func startImport() {
+    errorMessage = nil
+    summary = nil
+    importSession = UUID()
+  }
+
+  private func showResult(_ saved: [Account], previousCount: Int) {
+    accounts = saved
+    importSession = nil
+    errorMessage = nil
+    let delta = saved.count - previousCount
+    if delta > 0 {
+      selection = saved[previousCount].name
+      summary = delta == 1 ? "1 account added" : "\(delta) accounts added"
+    } else if delta == 0 {
+      if !saved.contains(where: { $0.name == selection }) { selection = saved[0].name }
+      summary = "Already saved on this Mac"
+    } else {
+      selection = saved.first?.name ?? ""
+      summary = "Account removed from this Mac"
+      if saved.isEmpty { errorMessage = summary }
+    }
+  }
+
+  private func authenticate(_ change: Vault.Change? = nil) {
+    guard prompt == nil else { return }
+    summary = nil
     let context = LAContext()
     prompt = context
+    let reason =
+      switch change {
+      case .add: "Add Steam Guard accounts to this Mac"
+      case .remove: "Remove the selected Steam Guard account from this Mac"
+      case nil: "Show your Steam Guard codes"
+      }
     Task { @MainActor in
-      let reason =
-        pending == nil
-        ? "Show your Steam Guard codes" : "Save your Steam Guard accounts in Keychain"
       let authorised = try? await context.evaluatePolicy(
         .deviceOwnerAuthentication, localizedReason: reason)
       guard context === prompt else { return }
       defer { if context === prompt { prompt = nil } }
       guard authorised == true else {
-        errorMessage = "Still locked. Use Touch ID or your Mac password to try again."
+        if case .remove = change {
+          summary = "Account not removed"
+          return
+        }
+        errorMessage = "Use Touch ID or your Mac password to try again."
         return
       }
       do {
-        let accounts = try pending.map(Vault.restore) ?? Vault.load()
-        guard context === prompt else { return }
-        screen = .codes(accounts)
+        if let change {
+          let result = try Vault.apply(change)
+          guard context === prompt else { return }
+          showResult(result.accounts, previousCount: result.previousCount)
+        } else {
+          let saved = try Vault.load()
+          guard context === prompt else { return }
+          accounts = saved
+          selection = saved[0].name
+          errorMessage = nil
+        }
       } catch {
         guard context === prompt else { return }
-        if case RestoreError.missing = error, pending == nil {
-          errorMessage = nil
-          screen = .importing
+        if case RestoreError.missing = error, change == nil {
+          startImport()
         } else {
-          errorMessage = (error as? RestoreError ?? .keychain).rawValue
+          if case .remove = change { lock() }
+          let failure = error as? RestoreError ?? .keychain
+          // A different selection is required. Keep the pending files for transient errors.
+          if failure == .conflict || failure == .limit { startImport() }
+          errorMessage = failure.rawValue
         }
       }
     }
@@ -122,27 +176,54 @@ struct GuardWindow: View {
 
 struct CodeView: View {
   let accounts: [Account]
+  @Binding var selection: String
+  let summary: String?
   let lock: () -> Void
-  @ViewState private var selection = 0
+  let add: () -> Void
+  let remove: (Account) -> Void
+  @ViewState private var confirmingRemoval = false
   @ViewState private var copiedUntil = Date.distantPast
   @ViewState private var copyFailed = false
 
   var body: some View {
-    VStack(spacing: 18) {
-      Picker("Account", selection: $selection) {
-        ForEach(accounts.indices, id: \.self) { i in
-          Text(accounts[i].name).tag(i)
+    let account = accounts.first { $0.name == selection } ?? accounts[0]
+    VStack(spacing: 12) {
+      HStack {
+        Picker("Account", selection: $selection) {
+          ForEach(accounts, id: \.name) { entry in
+            Text(entry.name).tag(entry.name)
+          }
         }
+        Menu("Manage") {
+          Button("Add accounts…", systemImage: "person.badge.plus", action: add)
+          Divider()
+          Button("Remove account…", systemImage: "trash", role: .destructive) {
+            confirmingRemoval = true
+          }
+        }
+        .fixedSize()
+      }
+      .alert("Remove \(account.name) from this Mac?", isPresented: $confirmingRemoval) {
+        Button("Cancel", role: .cancel) {}
+        Button("Remove", role: .destructive) { remove(account) }
+      } message: {
+        Text(
+          "Keep a backup first. This removes the account from this Mac’s Keychain. Steam Guard stays active on Steam. Lock any other open copies of this app."
+        )
       }
       .onChange(of: selection) {
         copiedUntil = .distantPast
         copyFailed = false
       }
 
+      if let summary {
+        Text(summary).font(.callout).foregroundStyle(.secondary)
+      }
+
       TimelineView(.periodic(from: .init(timeIntervalSince1970: 0), by: 1)) { timeline in
         let seconds = Int(timeline.date.timeIntervalSince1970)
         let remaining = 30 - seconds % 30
-        let code = accounts[selection].code(at: seconds)
+        let code = account.code(at: seconds)
         let accent: Color = remaining <= 5 ? .orange : .cyan
         VStack(spacing: 18) {
           VStack(spacing: 12) {
@@ -176,7 +257,7 @@ struct CodeView: View {
             Button(
               copied ? "Copied" : "Copy code", systemImage: copied ? "checkmark" : "doc.on.doc"
             ) {
-              copy(accounts[selection])
+              copy(account)
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut("c")
